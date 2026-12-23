@@ -10,6 +10,7 @@ from mops.utils.internal_utils import (
 
 _shadow_classes: dict[tuple[type, str], type] = {}
 _class_configured: dict[type, type] = {}
+_injected_attrs_by_class: dict[type, set[str]] = {}
 
 
 def get_element_info(element: Any, label: str = 'Selector=') -> str:
@@ -61,9 +62,19 @@ class InternalMixin:
 
     def _get_protected_attrs(self: Any, current_obj_cls: type) -> frozenset:
         if '_framework_attrs' not in current_obj_cls.__dict__:
-            current_obj_cls._framework_attrs = frozenset(get_all_static_attributes(current_obj_cls))
+            current_obj_cls._framework_attrs = frozenset(
+                name
+                for name in get_all_static_attributes(current_obj_cls)
+                if not self._is_injected_attr(current_obj_cls, name)
+            )
 
         return current_obj_cls.__dict__['_framework_attrs']
+
+    @staticmethod
+    def _is_injected_attr(obj_cls: type, name: str) -> bool:
+        """Check if the attribute the class resolves to was copied from a driver-specific class by ``_set_static``."""
+        owner = next((base for base in obj_cls.__mro__ if name in base.__dict__), None)
+        return name in _injected_attrs_by_class.get(owner, ())
 
     def _set_static_main(self, base_cls: type, protected_attrs: set | None = None) -> None:
         if not protected_attrs:
@@ -112,6 +123,7 @@ class InternalMixin:
         for name, value in get_static_attributes(cls).items():
             if name not in protected_attrs:
                 setattr(target_cls, name, value)
+                _injected_attrs_by_class.setdefault(target_cls, set()).add(name)
 
         _class_configured[target_cls] = cls
 
